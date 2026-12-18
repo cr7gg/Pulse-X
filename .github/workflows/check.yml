@@ -1,0 +1,18 @@
+name: Verify Pulse X
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test preparation on a local Git fixture
+        run: python -m unittest discover -s tests -v
+      - name: Prepare the pinned VODKA checkout
+        run: python tools/prepare.py out/vodka
+      - name: Compare stock and experimental pager logic
+        run: python tools/verify.py out/vodka

@@ -1,0 +1,465 @@
+diff --git a/PULSE-X.md b/PULSE-X.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..648747f57448302be127b0b7bf9b6b1f2b69b7f9
+--- /dev/null
++++ b/PULSE-X.md
+@@ -0,0 +1,52 @@
++# Pulse X • Adaptive GPU memory
++
++This experimental patch targets the [VODKA v0.7.7 runtime](https://github.com/skuza-oss/vodka/commit/6a4f304a73eb96a7ba3504a956ec93f4d6527614). VODKA supplies the actual Xbox Series compatibility layer. No game data is included. Use a copy you are authorized to use.
++
++## How it works
++
++The upstream card-memory manager samples the active adapter's current DXGI budget, applies a lower launch cap if requested and deducts its own safety margin. Pulse X receives the resulting **target** in bytes at every elastic texture pool decision. The target can be far below the number printed on the GPU box.
++
++Pulse X sets two different thresholds. It allows expansion only if the next step fits below the growth limit after accounting for reusable heap space. It requests pressure-driven trimming when current usage exceeds the trim limit and expansion did not win. The original step, allocation floor, ceiling and calm-period trimming stay in place. No live resources are explicitly freed by this patch.
++
++| Example target | Extra growth margin | Growth limit | Trim limit |
++| ---: | ---: | ---: | ---: |
++| 5 GiB | 256 MiB | 4864 MiB | 4992 MiB |
++| 8 GiB | 192 MiB | 8000 MiB | 8096 MiB |
++| 12 GiB | 64 MiB | 12224 MiB | 12256 MiB |
++| 16 GiB | 32 MiB | 16352 MiB | 16368 MiB |
++| 24 GiB | 32 MiB | 24544 MiB | 24560 MiB |
++| 32 GiB | 32 MiB | 32736 MiB | 32752 MiB |
++
++The extra margin starts at one sixteenth of the target, capped at 256 MiB. That cap tapers by 32 MiB per GiB above 6 GiB down to 32 MiB. The trim margin is half the growth margin. Values outside 1–128 GiB use the original thresholds. These are design choices for testing. They do not reserve physical memory. Earlier trimming could reduce peak usage or cause extra texture reloads and stutter.
++
++## Start and compare
++
++Extract the full built package. Run **Pulse-X.exe** (or **Play-Pulse-X.cmd** as a fallback) and select **1** or **2**. The helper opens the upstream launcher. Install the required runtimes there. Exit both the launcher and game before changing profiles. If the launcher resets your environment, drag your Xbox Series title executable onto Play-Pulse-X.cmd to request the direct Series S command instead. Do not use the helper in an unpatched VODKA installation.
++
++The profile is read once per process. An unset PULSE_X_PROFILE or **auto** selects adaptive mode. **off** and unknown values retain the original thresholds. **6g** retains the older experiment up to a target of 6 GiB. The first usable pager decision logs **Pulse X first pager sample** with the selected mode and initial limits. Check the log for **Auto** or **Stock** before comparing. Missing data cannot confirm which mode ran.
++
++For a fair comparison, keep the same save, route, resolution, driver, upscaler, cache state and frame generation setting. Try 20 minutes per run, alternate order and use at least three pairs. Record crashes, missing geometry and texture pop-in alongside logged memory peaks and hitch counts. Report the actual GPU, dedicated memory, driver version and measured duration. Do not publish raw logs or game files. A successful build or launch alone does not establish stable gameplay.
++
++## Building a patched upstream checkout directly
++
++The kit runs the upstream portable build for you. For an already patched checkout, use Windows x64, Rust via rustup, Visual Studio C++ x64 tools, Windows SDK with DXC, Node.js 24, pnpm 11 and WebView2. From the modified VODKA root, run these commands individually.
++
++```powershell
++cargo test --locked --manifest-path crates/larp-gpu/Cargo.toml --lib pulse_x
++.\scripts\build-release.ps1 -AllowDirty -SkipInstaller
++```
++
++For a manual checkout build, compile the Pulse X console launcher from the same root after the portable build completes.
++
++```powershell
++rustc --edition=2021 -O pulse_launcher.rs -o dist\vodka-win64\Pulse-X.exe
++.\dist\vodka-win64\Pulse-X.exe --check
++```
++
++The manual commands above add the executable to the folder only. The kit's Build-Windows.cmd produces the combined ZIP. To compare two text logs from the extracted combined release, use ` .\Pulse-X.exe --compare stock.log auto.log `. Each log must contain a single profile marker in the correct order. The comparison uses sampled values and counts messages, not frame rates.
++
++Keep the generated shaders and DLLs next to both executables. For direct builds copy Play-Pulse-X.cmd and this guide into the extracted release. Keep the matching source including shader sources, launcher code and build scripts for distribution.
++
++## Attribution
++
++Upstream [VODKA](https://github.com/skuza-oss/vodka), LARP and VIctory authors retain credit for game compatibility, graphics and audio. Pulse X is an independent modification developed with assistance from OpenAI Codex under GPL-3.0-or-later. Retain the upstream license and third-party notices.
+diff --git a/Play-Pulse-X.cmd b/Play-Pulse-X.cmd
+new file mode 100644
+index 0000000000000000000000000000000000000000..1f38c5b836b5338cb6615785c58c373857a09e90
+--- /dev/null
++++ b/Play-Pulse-X.cmd
+@@ -0,0 +1,34 @@
++@echo off
++setlocal DisableDelayedExpansion
++if not exist "%~dp0vodka.exe" goto missing
++if not exist "%~dp0vodka-launcher.exe" goto missing
++echo Pulse X - experimental VODKA build
++echo 1. Adaptive texture budget
++echo 2. Original VODKA texture budget
++choice /c 12 /n /m "Choose 1 or 2: "
++if errorlevel 3 exit /b 1
++if not errorlevel 1 exit /b 1
++if errorlevel 2 (set "PULSE_X_PROFILE=off") else (set "PULSE_X_PROFILE=auto")
++set "LARP_HITCH_MS=65"
++pushd "%~dp0" || exit /b 2
++if "%~1"=="" goto gui
++if not exist "%~f1" goto invalid
++"%~dp0vodka.exe" run "%~f1" --execute --console series-s
++goto finish
++:gui
++echo Exit any previous launcher completely before switching profiles.
++"%~dp0vodka-launcher.exe"
++:finish
++set "RESULT=%ERRORLEVEL%"
++popd
++if not "%RESULT%"=="0" pause
++exit /b %RESULT%
++:invalid
++popd
++echo The selected title executable does not exist.
++pause
++exit /b 2
++:missing
++echo This command needs the compiled Pulse X package. Extract it completely first.
++pause
++exit /b 2
+diff --git a/crates/larp-gpu/src/pager.rs b/crates/larp-gpu/src/pager.rs
+index 0e05f0c6ce308394fe05e1a495d01fca5bf54911..0265b41b589a9abf0c176df516b9136a51bd60d3 100644
+--- a/crates/larp-gpu/src/pager.rs
++++ b/crates/larp-gpu/src/pager.rs
+@@ -1972,12 +1972,13 @@ fn elastic_next(
+     room: u64,
+     target: u64,
+ ) -> u64 {
++    let pulse_x_limits = pulse_x::limits(target);
+     // Hold at the ceiling while a step still fits. Falling through there
+     // would shrink and then regrow on identical samples above target.
+-    if refused > 0 && card.saturating_sub(room) + ELASTIC_STEP <= target && budget <= most {
++    if refused > 0 && card.saturating_sub(room) + ELASTIC_STEP <= pulse_x_limits.grow && budget <= most {
+         return budget.saturating_add(ELASTIC_STEP).min(most);
+     }
+-    if budget > base && ((refused == 0 && calm >= ELASTIC_CALM) || card > target) {
++    if budget > base && ((refused == 0 && calm >= ELASTIC_CALM) || card > pulse_x_limits.trim) {
+         // Never under the pool's use, rounded up to a step.
+         let floor = base.max(used.div_ceil(ELASTIC_STEP) * ELASTIC_STEP);
+         return budget.saturating_sub(ELASTIC_STEP).max(floor).min(budget);
+@@ -3454,3 +3455,6 @@ mod tests {
+         assert_eq!(BREACHES.load(Relaxed), breaches_before);
+     }
+ }
++
++#[path = "pulse_x.rs"]
++mod pulse_x;
+diff --git a/crates/larp-gpu/src/pulse_x.rs b/crates/larp-gpu/src/pulse_x.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..fffd81c458a1a96c4821212df68adedf6e5ae261
+--- /dev/null
++++ b/crates/larp-gpu/src/pulse_x.rs
+@@ -0,0 +1,119 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++//! Budget-aware texture pager thresholds. All values are bytes.
++//! The selected adapter and reported target belong to the upstream runtime.
++//! Recompute thresholds on every sample so changing budgets take effect.
++
++use std::sync::OnceLock;
++
++const MIB: u64 = 1 << 20;
++const GIB: u64 = 1024 * MIB;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum Mode {
++    Auto,
++    Stock,
++    Legacy6,
++}
++
++fn parse(value: Option<&str>) -> Mode {
++    match value {
++        None | Some("auto") => Mode::Auto,
++        Some("6g") => Mode::Legacy6,
++        _ => Mode::Stock,
++    }
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) struct Limits {
++    pub(super) grow: u64,
++    pub(super) trim: u64,
++}
++
++fn policy(target: u64, mode: Mode) -> Limits {
++    let stock = Limits { grow: target, trim: target };
++    // Tiny test inputs, unknown budgets and sentinel values pass through.
++    if !(GIB..=128 * GIB).contains(&target) {
++        return stock;
++    }
++    let reserve = match mode {
++        Mode::Stock => return stock,
++        Mode::Legacy6 if target > 6 * GIB => return stock,
++        Mode::Legacy6 => (target / 16).min(256 * MIB),
++        Mode::Auto => {
++            // Add at most 256 MiB to the upstream margin. Taper smoothly
++            // from 256 MiB at 6 GiB to 32 MiB at 13 GiB and above.
++            let taper = target.saturating_sub(6 * GIB).min(7 * GIB) / 32;
++            (target / 16).min(256 * MIB - taper)
++        }
++    };
++    Limits { grow: target - reserve, trim: target - reserve / 2 }
++}
++
++pub(super) fn limits(target: u64) -> Limits {
++    static MODE: OnceLock<Mode> = OnceLock::new();
++    let mode = *MODE.get_or_init(|| parse(std::env::var("PULSE_X_PROFILE").ok().as_deref()));
++    let current = policy(target, mode);
++    #[cfg(not(test))]
++    if (GIB..=128 * GIB).contains(&target) {
++        static FIRST: std::sync::Once = std::sync::Once::new();
++        FIRST.call_once(|| {
++            tracing::info!(
++                profile = ?mode,
++                pager_target_mib = target / MIB,
++                grow_mib = current.grow / MIB,
++                trim_mib = current.trim / MIB,
++                "Pulse X first pager sample"
++            );
++        });
++    }
++    current
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn modes_have_a_safe_fallback() {
++        assert_eq!(parse(None), Mode::Auto);
++        assert_eq!(parse(Some("auto")), Mode::Auto);
++        assert_eq!(parse(Some("off")), Mode::Stock);
++        assert_eq!(parse(Some("6g")), Mode::Legacy6);
++        assert_eq!(parse(Some("unknown")), Mode::Stock);
++    }
++
++    #[test]
++    fn unknown_targets_keep_original_behavior() {
++        for target in [0, 1, GIB - 1, 128 * GIB + 1, u64::MAX] {
++            assert_eq!(policy(target, Mode::Auto), policy(target, Mode::Stock));
++        }
++    }
++
++    #[test]
++    fn reserve_tapers_and_never_underflows() {
++        for (gb, reserve_mb) in [(1,64),(5,256),(6,256),(8,192),(12,64),(13,32),(24,32),(32,32),(128,32)] {
++            let p = policy(gb * GIB, Mode::Auto);
++            assert_eq!(p.grow, gb * GIB - reserve_mb * MIB);
++            assert_eq!(p.trim, gb * GIB - reserve_mb * MIB / 2);
++        }
++    }
++
++    #[test]
++    fn boundaries_are_monotone_and_ordered_across_target_changes() {
++        let mut last = 0;
++        for m in 1024..=131072 {
++            let target = m * MIB;
++            let p = policy(target, Mode::Auto);
++            assert!(last < p.grow && p.grow < p.trim && p.trim < target);
++            assert!(target - p.grow <= 256 * MIB);
++            assert!(target - p.trim <= 128 * MIB);
++            last = p.grow;
++        }
++    }
++
++    #[test]
++    fn legacy_mode_is_unchanged() {
++        assert_eq!(policy(5 * GIB, Mode::Legacy6), policy(5 * GIB, Mode::Auto));
++        assert_eq!(policy(7 * GIB, Mode::Legacy6), policy(7 * GIB, Mode::Stock));
++    }
++}
+diff --git a/pulse_launcher.rs b/pulse_launcher.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ecba1dff427fe680a84f35a4e5a5d0548ea4e3f4
+--- /dev/null
++++ b/pulse_launcher.rs
+@@ -0,0 +1,209 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++//! Pulse X console launcher and local diagnostics. No network dependencies.
++//! The Xbox compatibility runtime and graphical settings UI are VODKA.
++use std::env;
++use std::fs::{self, File};
++use std::io::{self, BufRead, BufReader, Read, Write};
++use std::path::{Path, PathBuf};
++use std::process::{Command, ExitCode};
++
++type Result<T> = std::result::Result<T, String>;
++
++fn inspect(root: &Path) -> Result<()> {
++    for name in ["vodka.exe", "vodka-launcher.exe"] {
++        let mut header = [0; 2];
++        File::open(root.join(name)).and_then(|mut f| f.read_exact(&mut header))
++            .map_err(|_| format!("Cannot read {name}. Extract the whole portable ZIP."))?;
++        if &header != b"MZ" {
++            return Err(format!("{name} lacks a Windows executable header."));
++        }
++    }
++    let dir = root.join("shader-replace");
++    let present = fs::read_dir(dir).map_err(|_| "Missing shader-replace directory".to_string())?
++        .flatten().any(|item| {
++            item.path().extension().is_some_and(|x| x == "dxil")
++                && item.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
++        });
++    if !present { return Err("No compiled replacement shaders found.".into()); }
++    Ok(())
++}
++
++fn launch(root: &Path, profile: &str, game: Option<&Path>) -> Result<()> {
++    inspect(root)?;
++    let mut process = if let Some(file) = game {
++        let full = file.canonicalize().map_err(|_| "Cannot find the supplied title path.")?;
++        if !full.is_file() { return Err("Choose a title executable, not a directory.".into()); }
++        let mut child = Command::new(root.join("vodka.exe"));
++        child.arg("run").arg(full).args(["--execute", "--console", "series-s"]);
++        child
++    } else {
++        Command::new(root.join("vodka-launcher.exe"))
++    };
++    println!("Starting VODKA with PULSE_X_PROFILE={profile}. Close other launcher sessions first.");
++    let status = process.current_dir(root).env("PULSE_X_PROFILE", profile)
++        .env("LARP_HITCH_MS", "65").status().map_err(|e| format!("Start failed: {e}"))?;
++    if !status.success() { return Err(format!("VODKA exited with {status}")); }
++    Ok(())
++}
++
++#[derive(Default, Debug)]
++struct Stats {
++    samples: usize,
++    peak: f64,
++    over: usize,
++    hitches: usize,
++    markers: usize,
++}
++
++// Accept common tracing key=value and single-line JSON fields. Never export
++// unparsed log text. Reject unknown data instead of assuming zero usage.
++fn clean(line: &str) -> String {
++    let mut out = String::new();
++    let mut it = line.chars().peekable();
++    while let Some(c) = it.next() {
++        if c == '\x1b' && it.peek() == Some(&'[') {
++            it.next();
++            for t in it.by_ref() { if ('@'..='~').contains(&t) { break; } }
++        } else if !matches!(c, '"' | '{' | '}') { out.push(c); }
++    }
++    out
++}
++
++fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
++    for (pos, _) in line.match_indices(key) {
++        if pos != 0 {
++            let prev = line.as_bytes()[pos-1];
++            if prev.is_ascii_alphanumeric() || prev == b'_' { continue; }
++        }
++        let tail = line[pos+key.len()..].trim_start();
++        if let Some(raw) = tail.strip_prefix('=').or_else(|| tail.strip_prefix(':')) {
++            return raw.trim_start().split(|c: char| c == ',' || c.is_whitespace()).next();
++        }
++    }
++    None
++}
++
++fn stats(reader: impl BufRead, expected: &str) -> Result<Stats> {
++    let mut s = Stats::default();
++    for line in reader.lines() {
++        let line = clean(&line.map_err(|_| "Expected a readable UTF-8 text log.")?);
++        if line.contains("Pulse X first pager sample") {
++            s.markers += 1;
++            if field(&line, "profile") != Some(expected) {
++                return Err(format!("Expected one {expected} session. Check log order and profile."));
++            }
++        }
++        if line.contains("hitch: frame interval") { s.hitches += 1; }
++        let number = |key: &str| field(&line, key)?.parse::<f64>().ok().filter(|n| n.is_finite());
++        if let (Some(used), Some(budget)) = (number("card_mb"), number("budget_mb")) {
++            if used < 0.0 || budget <= 0.0 { continue; }
++            s.samples += 1;
++            s.peak = s.peak.max(used);
++            if used > budget { s.over += 1; }
++        }
++    }
++    if s.markers != 1 { return Err(format!("Need exactly one Pulse X {expected} profile marker.")); }
++    if s.samples == 0 { return Err("No usable card memory samples in the log.".into()); }
++    Ok(s)
++}
++
++fn compare(stock: &Path, auto: &Path) -> Result<()> {
++    let read = |path, profile| {
++        let input = File::open(path).map_err(|_| format!("Cannot open the {profile} log."))?;
++        stats(BufReader::new(input), profile)
++    };
++    let a = read(stock, "Stock")?;
++    let b = read(auto, "Auto")?;
++    println!("Metric                         Stock       Adaptive");
++    println!("Peak sampled usage (MiB)   {:>9.1}      {:>9.1}", a.peak, b.peak);
++    println!("Memory samples             {:>9}      {:>9}", a.samples, b.samples);
++    println!("Samples over budget        {:>9}      {:>9}", a.over, b.over);
++    println!("Hitch messages             {:>9}      {:>9}", a.hitches, b.hitches);
++    println!("Compare only completed runs of the same duration and settings. These are not FPS.");
++    Ok(())
++}
++
++fn ask(prompt: &str) -> Result<String> {
++    print!("{prompt}");
++    io::stdout().flush().map_err(|e| e.to_string())?;
++    let mut input = String::new();
++    io::stdin().read_line(&mut input).map_err(|e| e.to_string())?;
++    Ok(input.trim().trim_matches('"').to_owned())
++}
++
++fn run() -> Result<()> {
++    let exe = env::current_exe().map_err(|e| e.to_string())?;
++    let root = exe.parent().ok_or("Cannot locate the program directory.")?;
++    let args: Vec<_> = env::args_os().skip(1).collect();
++    println!("PULSE X   /   cr7gg   /   experimental build based on VODKA 0.7.7");
++    if args.is_empty() {
++        println!("1   Adaptive memory mode\n2   Original memory mode\n3   Check package files\n4   Compare two session logs\nQ   Quit");
++        match ask("Choose an option: ")?.as_str() {
++            "1" => launch(root, "auto", None),
++            "2" => launch(root, "off", None),
++            "3" => check(root),
++            "4" => {
++                let a = PathBuf::from(ask("Original (Stock) log path: ")?);
++                let b = PathBuf::from(ask("Adaptive (Auto) log path: ")?);
++                compare(&a, &b)
++            }
++            _ => Ok(()),
++        }
++    } else {
++        match args[0].to_str() {
++            Some("--check") if args.len() == 1 => check(root),
++            Some("--compare") if args.len() == 3 => compare(Path::new(&args[1]), Path::new(&args[2])),
++            Some(mode @ ("--auto" | "--stock")) if args.len() <= 2 => {
++                let profile = if mode == "--auto" { "auto" } else { "off" };
++                launch(root, profile, args.get(1).map(Path::new))
++            }
++            _ => Err("Usage: Pulse-X.exe --check | --compare STOCK_LOG AUTO_LOG | --auto [TITLE] | --stock [TITLE]".into()),
++        }
++    }
++}
++
++fn check(root: &Path) -> Result<()> {
++    inspect(root)?;
++    println!("Both executable headers and a shader are present. Game and driver compatibility remain untested.");
++    Ok(())
++}
++
++fn main() -> ExitCode {
++    let status = match run() {
++        Ok(()) => ExitCode::SUCCESS,
++        Err(message) => { eprintln!("{message}"); ExitCode::FAILURE }
++    };
++    if env::args_os().len() == 1 { let _ = ask("Press Enter to close."); }
++    status
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn plain_text() {
++        let log = b"Pulse X first pager sample profile=Auto\ncard_mb=5131 budget_mb=5100\nhitch: frame interval 80ms\n";
++        let s = stats(&log[..], "Auto").unwrap();
++        assert_eq!((s.samples, s.over, s.hitches), (1,1,1));
++        assert_eq!(s.peak, 5131.0);
++        assert!(stats(&log[..], "Stock").is_err());
++    }
++
++    #[test]
++    fn json_and_whole_keys() {
++        let log = br#"{"profile":"Stock","message":"Pulse X first pager sample"}
++{"pool_budget_mb":100,"budget_mb":5000,"card_mb":4000.5}"#;
++        let s = stats(&log[..], "Stock").unwrap();
++        assert_eq!(s.over, 0);
++        assert_eq!(s.peak, 4000.5);
++    }
++
++    #[test]
++    fn reject_incomplete_or_mixed() {
++        for log in ["card_mb=1 budget_mb=2", "Pulse X first pager sample profile=Auto",
++            "Pulse X first pager sample profile=Auto\nPulse X first pager sample profile=Auto\ncard_mb=1 budget_mb=2"] {
++            assert!(stats(log.as_bytes(), "Auto").is_err());
++        }
++    }
++}

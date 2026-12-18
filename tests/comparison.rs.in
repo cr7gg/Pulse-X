@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+mod pulse_x;
+const MIB: u64 = 1 << 20;
+/* CONSTANTS */
+/* OLD */
+/* NEW */
+
+#[test]
+fn compare_across_targets_and_usage() {
+    let mode = std::env::var("PULSE_X_PROFILE").unwrap_or_else(|_| "auto".to_string());
+    let base = 128 * MIB;
+    let ceiling = 768 * MIB;
+    for gb in [3_u64, 5, 6, 7, 8, 10, 12, 16, 20, 24, 32, 48] {
+        let target = gb * 1024 * MIB;
+        let mut changed = 0;
+        for offset in 0..=64 {
+            let card = target - 384 * MIB + offset * 8 * MIB;
+            for budget in [base, 384 * MIB, ceiling] {
+                for used in [0, budget - 1, budget] {
+                    for room in [0, 128 * MIB] {
+                        for refused in [0, 1] {
+                            for calm in [0, ELASTIC_CALM] {
+                                let old = old_next(budget, base, ceiling, used, refused, calm, card, room, target);
+                                let new = elastic_next(budget, base, ceiling, used, refused, calm, card, room, target);
+                                assert!((base..=ceiling).contains(&new));
+                                assert!(new >= used);
+                                assert!(new <= old);
+                                if old != new { changed += 1; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let should_change = mode == "auto" || (mode == "6g" && gb <= 6);
+        assert_eq!(changed > 0, should_change, "target of {} GiB", gb);
+    }
+}
