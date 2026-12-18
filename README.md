@@ -5,11 +5,21 @@ Pulse X adds a Windows console launcher, an adaptive texture memory policy and l
 
 A patch and Windows build kit for [VODKA v0.7.7](https://github.com/skuza-oss/vodka/releases/tag/v0.7.7). The same executable is intended for RTX 30, 40 and 50 series GPUs, including the RTX 5090. It uses the active adapter’s changing memory budget. There is no model whitelist.
 
-**Status** — Experimental source only. No Windows executable or verified GTA VI result is included. VODKA provides the Xbox Series compatibility layer. This contribution adjusts texture streaming thresholds. It cannot add missing GPU capabilities or guarantee a frame rate.
+## Download the Windows test build
 
-## Build on Windows 11
+[Download Pulse X for Windows x64 with matching source](https://github.com/cr7gg/Pulse-X/actions/runs/50301547102/artifacts/17228523472) · [Build log](https://github.com/cr7gg/Pulse-X/actions/runs/50301547102) · [Tests](https://github.com/cr7gg/Pulse-X/actions/runs/50301547048)
 
-1. Right-click the ZIP, choose **Extract All** and use a short path such as C:\PulseX. Use a fresh folder if you tried an earlier version.
+**Experimental build [a2779e5](https://github.com/cr7gg/Pulse-X/commit/a2779e592822fe6a3bc006a607603f870344b8bb)** compiled on Windows and passed the package check. GTA VI gameplay, frame rate and hardware compatibility are unverified. VODKA provides the Xbox Series compatibility layer. No game files are included.
+
+1. Sign in to GitHub and download the build artifact. GitHub lists its expiration as March 18, 2027.
+2. Extract the download. Inside it, extract **Pulse-X-win64.zip** into a new folder. Keep the included source ZIP and SHA256SUMS.txt if redistributing.
+3. Open **Pulse-X.exe** from the extracted folder. Option **3** checks the package files. Option **1** opens the launcher in adaptive mode. Use the launcher’s runtime setup and select your own Xbox Series title folder. Keep the shader directory and both VODKA executables together.
+
+The SHA-256 of the inner **Pulse-X-win64.zip** is `77426e43719cd2b8e14111bc7c4368fbb2dc77e6926ee133d4848a566abc1312`. The developer tools below are only needed to compile from source.
+
+## Build from source on Windows 11
+
+1. Download the repository source using **Code → Download ZIP**. Right-click that ZIP, choose **Extract All** and use a short path such as C:\PulseX. Use a fresh folder if you tried an earlier version.
 2. Open the extracted folder and run **Setup-Windows.cmd**. Python 3.10+ and Windows App Installer (WinGet) are required. Start as an ordinary user.
 3. Review any proposed tool installations. Type **Y** if you want to install them. Select the C++ x64 desktop tools and Windows 11 SDK in Visual Studio Installer. Use Rustup’s default MSVC installation. If prompted to restart, restart and rerun setup.
 4. When checks pass, type **Y** to attempt the build. This downloads the pinned upstream source and dependencies. The build runs the Rust tests before compiling the Windows runtime and launcher. It needs internet access and several GB of free space. If tools are already installed you can use **Build-Windows.cmd** directly.
